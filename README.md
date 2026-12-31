@@ -12,6 +12,8 @@ Sweat is written in Blood and works on its own: set `tears` to `[]` in the plan,
 finished run ends as `done` instead of `sealed`. It is also the middle of "I built this
 with Blood, Sweat, and Tears."
 
+What it adds, what it costs and what is still missing: [REPORT.md](REPORT.md).
+
 ## Install
 
 Sweat is built and tested with Blood 0.0.28 on Linux x86-64. Blood changes quickly, so use

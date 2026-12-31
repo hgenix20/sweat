@@ -91,17 +91,24 @@ fn quoted(title: str, text: str) -> str {
 /// What one drip tells the agent.
 struct Brief {
     goal: str,
-    /// The check command, as text.
-    check: str,
+    /// How the work will be judged once the agent stops.
+    finish: str,
     /// Output of the previous failure, "" on the first drip.
     salt: str,
     /// What Tears remembers about the package, "" without it.
     stains: str,
+    /// Whether the package has an oath to leave alone.
+    has_oath: bool,
 }
 
 fn brief_text(b: Brief) -> str {
-    let ask = "Goal: ${b.goal}\n\nWork in the current folder. You are done when this passes:\n    ${b.check}\n\nDo not change tears.oath.json. It says what the work must do, and changing it stops the run.\n"
-    "${ask}${quoted("The last try failed.", b.salt)}${quoted("Tears remembers these failures and fixes.", b.stains)}"
+    let ask = "Goal: ${b.goal}\n\nWork in the current folder. ${b.finish}\n"
+    let oath = if b.has_oath {
+        "\nDo not change tears.oath.json. It says what the work must do, and changing it stops the run.\n"
+    } else {
+        ""
+    }
+    "${ask}${oath}${quoted("The last try failed.", b.salt)}${quoted("Tears remembers these failures and fixes.", b.stains)}"
 }
 
 /// The agent's command with the brief filled in.

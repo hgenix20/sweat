@@ -154,7 +154,7 @@ fn sweat(plan: Plan) -> Stains needs { std.sys.Process, std.sys.Fs, std.sys.Stdi
                     return s
                 }
                 s.hydration_left -= 1
-                if !work(plan, Brief { goal: step.goal.clone(), check: joined(step.check), salt: salt.clone(), stains: "" })? {
+                if !work(plan, Brief { goal: step.goal.clone(), finish: "You are done when this passes:\n    ${joined(step.check)}", salt: salt.clone(), stains: "", has_oath: oath.is_some() })? {
                     s.status = "no-agent"
                     return s
                 }
@@ -203,11 +203,17 @@ fn sweat(plan: Plan) -> Stains needs { std.sys.Process, std.sys.Fs, std.sys.Stdi
                 return s
             }
             s.hydration_left -= 1
+            // The agent may not be allowed to run Tears, so it is never asked to.
+            let checks = ""
+            for step in plan.steps {
+                checks = "${checks}\n    ${joined(step.check)}"
+            }
             let b = Brief {
                 goal: "Make Tears seal this package, and keep every earlier check passing.",
-                check: "tears seal .",
+                finish: "Sweat runs Tears again when you stop, so you do not need to run it. These must still pass:${checks}",
                 salt: salt.clone(),
                 stains: "",
+                has_oath: oath.is_some(),
             }
             if !work(plan, b)? {
                 s.status = "no-agent"
@@ -321,7 +327,7 @@ fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Process, std.sys.Fs, std.sys.S
     2
 }
 
-pub const VERSION: str = "0.0.3"
+pub const VERSION: str = "0.0.4"
 
 pub fn main() -> u8 needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
     dispatch(std.os.args())?

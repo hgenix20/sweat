@@ -8,7 +8,8 @@ you choose, runs the check, and passes any failure back for another try. When ev
 passes it asks [Tears](https://github.com/hgenix20/tears) for a seal, and works on a
 refused seal the same way.
 
-Sweat is written in Blood and works on its own. It is also the middle of "I built this
+Sweat is written in Blood and works on its own: set `tears` to `[]` in the plan, and a
+finished run ends as `done` instead of `sealed`. It is also the middle of "I built this
 with Blood, Sweat, and Tears."
 
 ## Install
@@ -25,12 +26,13 @@ sh install.sh --version 0.0.28
 ## Use
 
 ```sh
+./sweat run examples/alone-plan.json    # checks only, no Tears needed
 ./sweat run examples/plan.json          # checks only, then a real seal
 ./sweat run examples/clogged-plan.json  # a step that never passes
 ./sweat stains ../tears/demo            # the latest run on that package
 ```
 
-The first two expect a built Tears checkout in `../tears`. `examples/agent-plan.json` shows
+The last three expect a built Tears checkout in `../tears`. `examples/agent-plan.json` shows
 a plan with an agent.
 
 ## The plan

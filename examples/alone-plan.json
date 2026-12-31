@@ -1,0 +1,11 @@
+{
+  "package": "src",
+  "agent": [],
+  "tears": [],
+  "hydration": 1,
+  "minutes": 5,
+  "steps": [
+    { "id": "check", "goal": "Sweat's own source type-checks", "check": ["blood", "check"], "drips": 1 },
+    { "id": "lint", "goal": "Sweat's own source has no lint findings", "check": ["blood", "lint"], "drips": 1 }
+  ]
+}

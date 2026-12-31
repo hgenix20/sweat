@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.4
+
+- After a refused seal, the brief no longer tells the agent to run Tears. Sweat runs it when
+  the agent stops, so the agent does not need permission to. The brief lists the checks that
+  must still pass.
+- The brief mentions `tears.oath.json` only when the package has one.
+- New `examples/alone-plan.json`, which runs without Tears.
+
 ## 0.0.3
 
 - The loop is real. `agent` names a command that does the work. Each failed check goes back

@@ -129,6 +129,37 @@ test "a refused seal is worked on until Tears agrees" {
     }
 }
 
+test "the seal brief leaves Tears to Sweat and lists the checks to keep" {
+    provide { std.sys.Host } {
+        let root = fresh()?
+        let p = plan_in(root, [step("a", "true && true", 1)].to_vec())?
+        p.agent = sh("cat .sweat/brief.txt > ../seen")
+        p.tears = fake_tears(root, "echo REFUSED; exit 1")?
+        p.hydration = 2
+        assert run_plan(p)?.status == "dehydrated"
+        let seen = std.sys.Fs.read_text("${root}/seen")?
+        assert seen.contains("REFUSED")
+        assert seen.contains("Sweat runs Tears again when you stop")
+        assert seen.contains("true && true")
+        assert !seen.contains("tears seal")
+        std.sys.Fs.remove_tree(root)?
+    }
+}
+
+test "the brief mentions the oath only when there is one" {
+    provide { std.sys.Host } {
+        let root = fresh()?
+        let p = plan_in(root, [step("a", "true", 1)].to_vec())?
+        p.agent = sh("cat .sweat/brief.txt > ../seen")
+        assert run_plan(p)?.status == "done"
+        assert std.sys.Fs.read_text("${root}/seen")?.contains("tears.oath.json")
+        std.sys.Fs.remove("${root}/pkg/tears.oath.json")?
+        assert run_plan(p)?.status == "done"
+        assert !std.sys.Fs.read_text("${root}/seen")?.contains("ears")
+        std.sys.Fs.remove_tree(root)?
+    }
+}
+
 test "a seal is not asked for again until earlier checks pass" {
     provide { std.sys.Host } {
         let root = fresh()?

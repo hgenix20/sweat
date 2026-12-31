@@ -6,4 +6,4 @@ blood check
 blood lint
 blood test
 blood build sweat.main -o ../sweat
-echo "Built ./sweat. Try: ./sweat run examples/plan.json"
+echo "Built ./sweat. Try: ./sweat run examples/alone-plan.json"

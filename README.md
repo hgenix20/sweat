@@ -1,16 +1,17 @@
 # Sweat
 
-The build/orchestration layer for AI changes to Blood. Pre-alpha, narrow on purpose.
+Drives work on a [Blood](https://blood-lang.org) package until its checks pass, within
+fixed limits. Pre-alpha.
 
-Sweat steers a change: it reads a plan (a sequence of steps, each with a verify command
-and a number of reps), runs each step until it passes or its reps run out, stops
-immediately on a step that never passes ("off-track"), and only reports **sealed** when Tears
-seals the package. Single worker; no scheduler integration yet.
+You write a plan: steps, each with a goal and a check. Sweat gives each goal to the agent
+you choose, runs the check, and passes any failure back for another try. When every step
+passes it asks [Tears](https://github.com/hgenix20/tears) for a seal, and works on a
+refused seal the same way.
 
-It is the builder in "Blood, Sweat, and Tears": [Blood](https://blood-lang.org) is the
-language, Sweat drives, and [Tears](https://github.com/hgenix20/tears) judges and seals.
+Sweat is written in Blood and works on its own. It is also the middle of "I built this
+with Blood, Sweat, and Tears."
 
-## Usage
+## Install
 
 Sweat is built and tested with Blood 0.0.28 on Linux x86-64. Blood changes quickly, so use
 that version:
@@ -18,36 +19,66 @@ that version:
 ```sh
 curl -fsSL https://blood-lang.org/install.sh -o install.sh   # read it before running it
 sh install.sh --version 0.0.28
+./build.sh
 ```
 
-The examples expect a built Tears checkout next to this one, in `../tears`.
+## Use
 
 ```sh
-./build.sh
-./sweat run examples/plan.json     # all steps pass, Tears seals -> status: sealed, exit 0
-./sweat run examples/bad-plan.json # a step runs out of reps -> status: off-track, exit 1
+./sweat run examples/plan.json          # checks only, then a real seal
+./sweat run examples/clogged-plan.json  # a step that never passes
+./sweat stains ../tears/demo            # the latest run on that package
 ```
 
-A plan is JSON: `package`, `tears` (path to the Tears binary), `steps` (id, obligation,
-verify command, reps), and `stamina` (how many steps the run may take). Each run writes
-`sweat-run.json` with per-step outcomes, whether Tears sealed it, and the final status.
+The first two expect a built Tears checkout in `../tears`. `examples/agent-plan.json` shows
+a plan with an agent.
 
-## The loop
+## The plan
 
-1. Read the plan.
-2. For each step, run its verify command up to `reps` times.
-3. If a step never passes, mark off-track and stop; do not ask Tears for a seal.
-4. If all steps pass, run `tears seal <package>`; sealed only if it passes.
-5. Write the run log and exit 0 only when sealed.
+| Field | Meaning |
+| --- | --- |
+| `package` | folder of the Blood package, relative to where you run Sweat |
+| `agent` | command that does the work, run in the package. `{brief}` becomes the brief, `{brief_file}` its path. `[]` means checks only |
+| `tears` | command that starts Tears, run where you run Sweat. `[]` means no seal |
+| `hydration` | drips allowed in the whole run, so the most times the agent can start |
+| `minutes` | longest any one command may take |
+| `steps` | each has an `id`, a `goal`, a `check` command, and its number of `drips` |
 
-## Scope boundaries (v0)
+Commands are lists, `["blood", "test", "-k", "adds zero"]`, so arguments can contain spaces.
+Every field is required.
 
-- Single worker; the disjoint scheduler in Tears is not used here yet.
-- No LLM in the loop; Sweat steers a fixed plan, it does not generate one.
-- Stamina and reps are counts, not tokens or dollars yet.
-- No parallelism, no worktrees.
+## Names
 
-The point of v0 is the steering loop and the "sealed only if Tears agrees" rule.
+| Name | Meaning |
+| --- | --- |
+| drip | one try: the agent works, then the check runs |
+| hydration | the drips a run has left |
+| salt | what a failed drip leaves behind: its output, given to the next drip |
+| sweat stains | the record of the latest run, in `.sweat/stains.json` |
+
+## How a run ends
+
+| Status | Exit | Meaning |
+| --- | --- | --- |
+| `sealed` | 0 | every check passed and Tears sealed the package |
+| `done` | 0 | every check passed; the plan names no Tears, so nothing is sealed |
+| `clogged` | 1 | a step used all its drips and never passed |
+| `dehydrated` | 1 | the run used up its hydration |
+| `not-sealed` | 1 | the checks passed, but Tears refused or could not run |
+| `broken-oath` | 1 | `tears.oath.json` changed during the run |
+| `no-agent` | 1 | the agent could not be started |
+
+Exit 2 means the plan or the command line could not be used.
+
+## Before you run an agent
+
+- **Sweat does not sandbox the agent.** It can do whatever the command you give it can do.
+  Work in a git checkout you can throw away, or in a container.
+- **Hydration limits runs, not money.** Set a spending limit in the agent itself.
+- **Only the oath is protected.** An agent can still edit tests. Tears blocks tests that
+  notice nothing, but read the diff before you merge it.
+- `.sweat/` holds briefs and output, which can contain private paths or values. It ignores
+  itself in git.
 
 ## License
 

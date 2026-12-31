@@ -1,9 +1,11 @@
 {
   "package": "../tears/demo",
-  "tears": "../tears/tears",
+  "agent": [],
+  "tears": ["../tears/tears"],
+  "hydration": 0,
+  "minutes": 5,
   "steps": [
-    { "id": "s1", "obligation": "R1", "verify": "blood test -k adds", "reps": 2 },
-    { "id": "s2", "obligation": "R2", "verify": "blood lint", "reps": 1 }
-  ],
-  "stamina": 5
+    { "id": "adds", "goal": "add returns the sum", "check": ["blood", "test", "-k", "adds zero"], "drips": 1 },
+    { "id": "lint", "goal": "no lint findings", "check": ["blood", "lint"], "drips": 1 }
+  ]
 }

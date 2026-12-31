@@ -1,68 +1,52 @@
-/// Sweat v0: a narrow steering loop.
+/// Sweat drives work on a Blood package until its checks pass, within fixed limits.
 ///
-/// Read a plan (a sequence of steps, each with a verify command and a number of reps),
-/// run each step until it passes or its reps run out, stop immediately on a step
-/// that never passes ("off-track"), and only report sealed when Tears seals the
-/// package. Single worker; no scheduler integration yet.
+/// Each step gets a number of drips. In a drip the agent works, then the step's check
+/// runs; a failure leaves salt, which goes into the next drip's brief. When every step
+/// passes, Tears is asked for a seal, and a refused seal is worked on the same way.
+///
+/// Sweat works without Tears, but then a run ends as "done" and never as "sealed".
 namespace sweat
 
-@derive(std.Json)
-pub struct Step {
-    pub id: str,
-    pub obligation: str,
-    pub verify: str,
-    /// How many times to try `verify` before giving up.
-    pub reps: u64,
-}
+const OATH_FILE: str = "tears.oath.json"
+const VIAL_FILE: str = "tears.vial.json"
+const SWEAT_DIR: str = ".sweat"
+const BRIEF_FILE: str = ".sweat/brief.txt"
+const STAINS_FILE: str = ".sweat/stains.json"
 
+/// One try at a step, or at getting the seal.
 @derive(std.Json)
-pub struct Plan {
-    pub package: str,
-    pub tears: str,
-    pub steps: Vec<Step>,
-    /// How many steps the run may take.
-    pub stamina: u64,
-}
-
-@derive(std.Json)
-pub struct StepResult {
-    pub id: str,
+pub struct Drip {
+    /// The step's id, or "seal".
+    pub step: str,
     pub passed: bool,
-    pub attempts: u64,
+    /// Output of the failed check; "" when it passed.
+    pub salt: str,
+}
+
+/// Sweat stains: the record of the latest run, kept in `.sweat/stains.json`.
+@derive(std.Json)
+pub struct Stains {
+    /// "sealed": every check passed and Tears sealed the package.
+    /// "done": every check passed and the plan names no Tears.
+    /// "clogged": a step used all its drips and never passed.
+    /// "dehydrated": the run used up its hydration.
+    /// "not-sealed": the checks passed but Tears refused, or could not run.
+    /// "broken-oath": the oath changed during the run.
+    /// "no-agent": the agent could not be started.
+    pub status: str,
+    pub hydration_left: u64,
+    pub drips: Vec<Drip>,
 }
 
 @derive(std.Json)
-pub struct RunLog {
-    pub package: str,
-    pub steps: Vec<StepResult>,
-    pub sealed: bool,
-    pub status: str,
+struct Vial {
+    result: str,
 }
 
-fn exit_code(s: std.sys.Exit) -> u64 {
-    match s {
-        .Code { code } => code.to_u64(),
-        .Signal { number } => 128 + number.to_u64(),
-        .Unknown => 255,
-    }
-}
-
-fn run(cmd: str, cwd: str) -> Option<(u64, str, str)> needs { std.sys.Process } {
-    let parts = cmd.split(" ")
-    let program = parts[0]
-    let args = Vec.new<str>()
-    for i in 1..parts.len() {
-        args.push(parts[i].clone())
-    }
-    let c = std.sys.Command { args: args, cwd: cwd.clone(), ..std.sys.command(program) }
-    let r: Option<std.sys.Output> = try { Option.Some { value: std.sys.Process.run(c)? } } catch {
-        std.sys.IoError { .. } => Option.None,
-        std.sys.Nonzero { .. } => Option.None,
-    }
-    match r {
-        .Some { value: o } => Option.Some { value: (exit_code(o.status), o.stdout, o.stderr) },
-        .None => Option.None,
-    }
+struct Outcome {
+    started: bool,
+    ok: bool,
+    output: str,
 }
 
 fn emit(s: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
@@ -70,73 +54,275 @@ fn emit(s: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
     let _ = std.sys.Stdio.write_out_or_broken_pipe(b.view_of())?
 }
 
-fn num(n: u64) -> str {
-    let b = std.bytes.Bytes.new()
-    b.push_u64(n)
-    b.to_str() ?? "0"
+/// Run a command in `cwd`, stopping it after `minutes`.
+fn run(command: Vec<str>, cwd: str, minutes: u64) -> Outcome needs { std.sys.Process } {
+    let args = command[1..command.len()].to_vec()
+    let cmd = std.sys.Command { args: args, cwd: cwd.clone(), timeout_ns: minutes * 60_000_000_000, ..std.sys.command(command[0]) }
+    let out: Option<std.sys.Output> = try { Option.Some { value: std.sys.Process.run_status(cmd)? } } catch {
+        std.sys.IoError { .. } => Option.None,
+    }
+    match out {
+        .Some { value: o } => {
+            let ok = !o.timed_out && match o.status { .Code { code } => code == 0, _ => false }
+            let note = if o.timed_out { "\nstopped after ${minutes} minute(s)" } else { "" }
+            Outcome { started: true, ok: ok, output: shorten("${o.stdout}${o.stderr}${note}", MAX_SALT) }
+        }
+        .None => Outcome { started: false, ok: false, output: "could not start ${command[0]}" },
+    }
 }
 
-pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
-    let args = std.os.args()
-    if args.len() < 2 {
-        emit("usage: sweat run <plan.json>\n")?
-        return 1
+/// The oath's exact text, or None without one.
+fn read_oath(package: str) -> Option<str> needs { std.sys.Fs } {
+    try { Option.Some { value: std.sys.Fs.read_text(std.path.join(package, OATH_FILE))? } } catch {
+        std.sys.IoError { .. } => Option.None,
+        std.Malformed { .. } => Option.None,
     }
-    let text = std.sys.Fs.read_regular_bounded(args[1], 1_000_000)?.to_str()?
-    let plan = std.json.decode<Plan>(text)?
+}
 
-    let results = Vec.new<StepResult>()
-    let done: u64 = 0
-    let status: str = "sealed"
+/// Create `.sweat/` with a `.gitignore` that hides it: command output can hold private
+/// paths or values.
+fn make_sweat_dir(package: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = std.path.join(package, SWEAT_DIR)
+    if !std.sys.Fs.exists(dir)? {
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.Fs.write(std.path.join(dir, ".gitignore"), std.bytes.of_str("*\n"))?
+    }
+}
+
+fn tears_command(plan: Plan, rest: Vec<str>) -> Vec<str> {
+    let c = plan.tears.clone()
+    for r in rest {
+        c.push(r.clone())
+    }
+    c
+}
+
+/// What Tears remembers, or "" without Tears or without a history.
+fn tears_memory(plan: Plan) -> str needs { std.sys.Process } {
+    if plan.tears.is_empty() {
+        return ""
+    }
+    let o = run(tears_command(plan, ["stains", plan.package.clone()].to_vec()), "", plan.minutes)
+    if o.ok && !o.output.starts_with("no stains") { o.output } else { "" }
+}
+
+/// Give the agent one brief. Returns whether it could be started. How it exits does not
+/// matter: the check decides.
+fn work(plan: Plan, move b: Brief) -> bool needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError } {
+    b.stains = tears_memory(plan)
+    let text = brief_text(b)
+    std.sys.Fs.write(std.path.join(plan.package, BRIEF_FILE), std.bytes.of_str(text))?
+    run(fill(plan.agent, text, BRIEF_FILE), plan.package, plan.minutes).started
+}
+
+/// Ask Tears for a seal. Exit 0 is not enough: the vial it writes must also say the
+/// package passed, so a wrong `tears` command cannot count as a seal.
+fn seal(plan: Plan) -> Outcome needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError } {
+    let vial = std.path.join(plan.package, VIAL_FILE)
+    if std.sys.Fs.exists(vial)? {
+        std.sys.Fs.remove(vial)?
+    }
+    let o = run(tears_command(plan, ["seal", plan.package.clone(), vial.clone()].to_vec()), "", plan.minutes)
+    if !o.ok {
+        return o
+    }
+    let result = try { std.json.decode<Vial>(std.sys.Fs.read_text(vial)?)?.result } catch {
+        std.sys.IoError { .. } => "missing",
+        std.Malformed { .. } => "unreadable",
+        std.json.Bad { .. } => "unreadable",
+    }
+    if result == "passed" {
+        return o
+    }
+    Outcome { started: true, ok: false, output: "Tears exited 0 but its vial is ${result}" }
+}
+
+/// Work through the plan and return the record of the run.
+fn sweat(plan: Plan) -> Stains needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let oath = read_oath(plan.package)
+    let s = Stains { status: "done", hydration_left: plan.hydration, drips: Vec.new<Drip>() }
+    let has_agent = !plan.agent.is_empty()
+
     for step in plan.steps {
-        if done >= plan.stamina {
-            status = "spent"
-            break
-        }
-        let passed = false
-        let attempts: u64 = 0
-        while attempts < step.reps {
-            attempts += 1
-            match run(step.verify, plan.package) {
-                .Some { value: (code, _, _) } => {
-                    if code == 0 {
-                        passed = true
-                        break
-                    }
+        // Without an agent nothing changes between tries, so a second one proves nothing.
+        let tries = if has_agent { step.drips } else { 1 }
+        let salt = ""
+        let passed = for n in 0..tries {
+            if has_agent {
+                if s.hydration_left == 0 {
+                    s.status = "dehydrated"
+                    return s
                 }
-                .None => (),
+                s.hydration_left -= 1
+                if !work(plan, Brief { goal: step.goal.clone(), check: joined(step.check), salt: salt.clone(), stains: "" })? {
+                    s.status = "no-agent"
+                    return s
+                }
+                if read_oath(plan.package) != oath {
+                    s.status = "broken-oath"
+                    return s
+                }
+            }
+            let o = run(step.check, plan.package, plan.minutes)
+            emit("${step.id}: drip ${n + 1} of ${tries} ${if o.ok { "passed" } else { "failed" }}\n")?
+            salt = if o.ok { "" } else { o.output }
+            s.drips.push(Drip { step: step.id.clone(), passed: o.ok, salt: salt.clone() })
+            if o.ok {
+                break true
+            }
+        } else {
+            false
+        }
+        if !passed {
+            s.status = "clogged"
+            return s
+        }
+    }
+    if plan.tears.is_empty() {
+        return s
+    }
+
+    while true {
+        let o = seal(plan)?
+        emit("seal: ${if o.ok { "passed" } else { "refused" }}\n")?
+        s.drips.push(Drip { step: "seal", passed: o.ok, salt: if o.ok { "" } else { o.output.clone() } })
+        if o.ok {
+            s.status = "sealed"
+            return s
+        }
+        if !has_agent || !o.started {
+            s.status = "not-sealed"
+            return s
+        }
+        // Fix what Tears refused, without undoing a step that already passed.
+        let salt = o.output
+        let sound = false
+        while !sound {
+            if s.hydration_left == 0 {
+                s.status = "dehydrated"
+                return s
+            }
+            s.hydration_left -= 1
+            let b = Brief {
+                goal: "Make Tears seal this package, and keep every earlier check passing.",
+                check: "tears seal .",
+                salt: salt.clone(),
+                stains: "",
+            }
+            if !work(plan, b)? {
+                s.status = "no-agent"
+                return s
+            }
+            if read_oath(plan.package) != oath {
+                s.status = "broken-oath"
+                return s
+            }
+            sound = true
+            for step in plan.steps {
+                let c = run(step.check, plan.package, plan.minutes)
+                if !c.ok {
+                    emit("${step.id}: no longer passes\n")?
+                    s.drips.push(Drip { step: step.id.clone(), passed: false, salt: c.output.clone() })
+                    salt = c.output
+                    sound = false
+                    break
+                }
             }
         }
-        results.push(StepResult { id: step.id.clone(), passed: passed, attempts: attempts })
-        emit(step.id)?
-        emit(": ")?
-        emit(if passed { "passed" } else { "off-track" })?
-        emit(" after ")?
-        emit(num(attempts))?
-        emit("\n")?
-        done += 1
-        if !passed {
-            status = "off-track"
-            break
+    }
+    s
+}
+
+fn read_plan(path: str) -> Option<Plan> needs { std.sys.Fs } {
+    try { Option.Some { value: std.json.decode<Plan>(std.sys.Fs.read_text(path)?)? } } catch {
+        std.sys.IoError { .. } => Option.None,
+        std.Malformed { .. } => Option.None,
+        std.json.Bad { .. } => Option.None,
+    }
+}
+
+fn cmd_run(path: str) -> u8 needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let plan = match read_plan(path) {
+        .Some { value: p } => p,
+        .None => {
+            emit("not a readable plan: ${path}\n")?
+            return 2
         }
     }
-
-    let sealed = false
-    if status == "sealed" {
-        let seal_cmd = "${plan.tears} seal ${plan.package}"
-        match run(seal_cmd, "") {
-            .Some { value: (code, _, _) } => sealed = code == 0,
-            .None => (),
+    match plan_problem(plan) {
+        .Some { value: why } => {
+            emit("cannot run ${path}: ${why}\n")?
+            return 2
         }
-        if !sealed {
-            status = "not-sealed"
+        .None => (),
+    }
+    if !std.sys.Fs.exists(plan.package)? {
+        emit("no package at ${plan.package}\n")?
+        return 2
+    }
+    make_sweat_dir(plan.package)?
+    let s = sweat(plan)?
+    std.sys.Fs.write_atomic(std.path.join(plan.package, STAINS_FILE), std.bytes.of_str(std.json.encode(s)).view_of())?
+    emit("status: ${s.status}\n")?
+    if s.status == "sealed" || s.status == "done" { 0 } else { 1 }
+}
+
+/// Show the latest run: each try, and the salt of the last failure.
+fn cmd_stains(package: str, json: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let path = std.path.join(package, STAINS_FILE)
+    let found: Option<Stains> = try { Option.Some { value: std.json.decode<Stains>(std.sys.Fs.read_text(path)?)? } } catch {
+        std.sys.IoError { .. } => Option.None,
+        std.Malformed { .. } => Option.None,
+        std.json.Bad { .. } => Option.None,
+    }
+    let s = match found {
+        .Some { value: s } => s,
+        .None => {
+            emit("no readable sweat stains in ${package}\n")?
+            return 1
         }
     }
+    if json {
+        emit("${std.json.encode(s)}\n")?
+        return 0
+    }
+    emit("status: ${s.status}, hydration left: ${s.hydration_left}\n")?
+    let last = ""
+    for d in s.drips {
+        emit("  ${d.step}: ${if d.passed { "passed" } else { "failed" }}\n")?
+        if !d.passed {
+            last = d.salt.clone()
+        }
+    }
+    if s.status != "sealed" && s.status != "done" {
+        for line in last.lines() {
+            emit("    | ${line}\n")?
+        }
+    }
+    0
+}
 
-    let log = RunLog { package: plan.package.clone(), steps: results, sealed: sealed, status: status.clone() }
-    std.sys.Fs.write_atomic("sweat-run.json", std.bytes.of_str(std.json.encode(log)))?
-    emit("status: ")?
-    emit(status)?
-    emit("\n")?
-    if status == "sealed" { 0 } else { 1 }
+/// Run one command line. An unknown command exits 2, so a typo never reads as success.
+fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if args.len() == 2 && args[0] == "run" {
+        return cmd_run(args[1])?
+    }
+    if args.len() == 2 && args[0] == "stains" {
+        return cmd_stains(args[1], false)?
+    }
+    if args.len() == 3 && args[0] == "stains" && args[2] == "--json" {
+        return cmd_stains(args[1], true)?
+    }
+    if args.len() == 1 && args[0] == "version" {
+        emit("sweat ${VERSION}\n")?
+        return 0
+    }
+    emit("usage:\n  sweat run <plan.json>            work through a plan\n  sweat stains <package> [--json]  show the latest run\n  sweat version\n")?
+    2
+}
+
+pub const VERSION: str = "0.0.3"
+
+pub fn main() -> u8 needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    dispatch(std.os.args())?
 }

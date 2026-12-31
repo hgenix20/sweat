@@ -1,8 +1,8 @@
-/// Sweat: the build/orchestration layer. It steers a change with fixed stamina and
-/// refuses to call it done unless Tears seals it. Pre-alpha, single worker.
+/// Sweat drives work on a Blood package until its checks pass, within fixed limits.
+/// Only Tears can call the result sealed.
 Package {
     name: "sweat"
-    version: "0.0.2"
+    version: "0.0.3"
     entry: "sweat.main"
     caps: [.Fs, .Process, .Stdio, .Env]
     test_caps: [.Fs, .Process, .Stdio, .Env]

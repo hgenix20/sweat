@@ -1,0 +1,10 @@
+{
+  "package": "../tears/demo",
+  "agent": [],
+  "tears": ["../tears/tears"],
+  "hydration": 0,
+  "minutes": 5,
+  "steps": [
+    { "id": "missing", "goal": "a test that does not exist", "check": ["blood", "test", "-k", "does_not_exist"], "drips": 1 }
+  ]
+}

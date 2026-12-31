@@ -1,0 +1,10 @@
+{
+  "package": "path/to/your/package",
+  "agent": ["claude", "-p", "{brief}", "--permission-mode", "acceptEdits", "--allowedTools", "Bash(blood:*)"],
+  "tears": ["tears"],
+  "hydration": 6,
+  "minutes": 15,
+  "steps": [
+    { "id": "clamp", "goal": "clamp(n, low, high) keeps n between low and high, both included", "check": ["blood", "test", "-k", "clamp"], "drips": 3 }
+  ]
+}

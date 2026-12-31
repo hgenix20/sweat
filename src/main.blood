@@ -56,18 +56,24 @@ fn emit(s: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
 
 /// Run a command in `cwd`, stopping it after `minutes`.
 fn run(command: Vec<str>, cwd: str, minutes: u64) -> Outcome needs { std.sys.Process } {
+    run_for(command, cwd, minutes * 60_000_000_000)
+}
+
+/// A command that runs out of time did start. Its output is lost, but its work in the
+/// folder is not, so a check can still pass.
+fn run_for(command: Vec<str>, cwd: str, limit_ns: u64) -> Outcome needs { std.sys.Process } {
     let args = command[1..command.len()].to_vec()
-    let cmd = std.sys.Command { args: args, cwd: cwd.clone(), timeout_ns: minutes * 60_000_000_000, ..std.sys.command(command[0]) }
-    let out: Option<std.sys.Output> = try { Option.Some { value: std.sys.Process.run_status(cmd)? } } catch {
-        std.sys.IoError { .. } => Option.None,
-    }
-    match out {
-        .Some { value: o } => {
-            let ok = !o.timed_out && match o.status { .Code { code } => code == 0, _ => false }
-            let note = if o.timed_out { "\nstopped after ${minutes} minute(s)" } else { "" }
-            Outcome { started: true, ok: ok, output: shorten("${o.stdout}${o.stderr}${note}", MAX_SALT) }
-        }
-        .None => Outcome { started: false, ok: false, output: "could not start ${command[0]}" },
+    let cmd = std.sys.Command { args: args, cwd: cwd.clone(), timeout_ns: limit_ns, ..std.sys.command(command[0]) }
+    try {
+        let o = std.sys.Process.run_status(cmd)?
+        let ok = match o.status { .Code { code } => code == 0, _ => false }
+        Outcome { started: true, ok: ok, output: shorten("${o.stdout}${o.stderr}", MAX_SALT) }
+    } catch {
+        std.sys.IoError { kind, .. } => if kind == .TimedOut {
+            Outcome { started: true, ok: false, output: "${command[0]} ran out of time" }
+        } else {
+            Outcome { started: false, ok: false, output: "could not start ${command[0]}" }
+        },
     }
 }
 
@@ -327,7 +333,7 @@ fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Process, std.sys.Fs, std.sys.S
     2
 }
 
-pub const VERSION: str = "0.0.4"
+pub const VERSION: str = "0.0.5"
 
 pub fn main() -> u8 needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
     dispatch(std.os.args())?

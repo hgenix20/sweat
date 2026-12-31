@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.0.5
+
+- An agent that runs out of time uses up its drip, and the check still runs. It used to end
+  the run as `no-agent`, even when the work was finished.
+
 ## 0.0.4
 
 - After a refused seal, the brief no longer tells the agent to run Tears. Sweat runs it when

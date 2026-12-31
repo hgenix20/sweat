@@ -2,7 +2,7 @@
 /// Only Tears can call the result sealed.
 Package {
     name: "sweat"
-    version: "0.0.4"
+    version: "0.0.5"
     entry: "sweat.main"
     caps: [.Fs, .Process, .Stdio, .Env]
     test_caps: [.Fs, .Process, .Stdio, .Env]

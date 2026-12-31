@@ -245,3 +245,13 @@ test "VERSION matches the package" {
         assert std.sys.Fs.read_text("package.blood")?.contains("version: \"${VERSION}\"")
     }
 }
+
+test "running out of time is not the same as failing to start" {
+    provide { std.sys.Host } {
+        let slow = run_for(["sleep", "5"].to_vec(), ".", 100_000_000)
+        assert slow.started
+        assert !slow.ok
+        assert slow.output.contains("ran out of time")
+        assert !run_for(["no-such-program"].to_vec(), ".", 100_000_000).started
+    }
+}

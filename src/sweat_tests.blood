@@ -1,0 +1,26 @@
+namespace sweat
+
+test "num formats" {
+    assert num(0) == "0"
+    assert num(42) == "42"
+}
+
+test "exit_code maps signals and unknown" {
+    assert exit_code(std.sys.Exit.Code { code: 3 }) == 3
+    assert exit_code(std.sys.Exit.Signal { number: 9 }) == 137
+    assert exit_code(std.sys.Exit.Unknown) == 255
+}
+
+fn decodes(plan: str) -> bool {
+    try { std.json.decode<Plan>(plan)?.stamina > 0 } catch {
+        std.json.Bad { .. } => false,
+    }
+}
+
+test "a plan uses reps and stamina" {
+    assert decodes("{\"package\":\"p\",\"tears\":\"t\",\"steps\":[{\"id\":\"a\",\"obligation\":\"R1\",\"verify\":\"true\",\"reps\":2}],\"stamina\":5}")
+}
+
+test "a plan with the 0.0.1 names is rejected" {
+    assert !decodes("{\"package\":\"p\",\"tears\":\"t\",\"steps\":[],\"budget\":{\"max_total_steps\":5}}")
+}

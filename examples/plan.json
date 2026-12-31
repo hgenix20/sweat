@@ -1,0 +1,9 @@
+{
+  "package": "../tears/demo",
+  "tears": "../tears/tears",
+  "steps": [
+    { "id": "s1", "obligation": "R1", "verify": "blood test -k adds", "reps": 2 },
+    { "id": "s2", "obligation": "R2", "verify": "blood lint", "reps": 1 }
+  ],
+  "stamina": 5
+}

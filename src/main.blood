@@ -1,0 +1,142 @@
+/// Sweat v0: a narrow steering loop.
+///
+/// Read a plan (a sequence of steps, each with a verify command and a number of reps),
+/// run each step until it passes or its reps run out, stop immediately on a step
+/// that never passes ("off-track"), and only report sealed when Tears seals the
+/// package. Single worker; no scheduler integration yet.
+namespace sweat
+
+@derive(std.Json)
+pub struct Step {
+    pub id: str,
+    pub obligation: str,
+    pub verify: str,
+    /// How many times to try `verify` before giving up.
+    pub reps: u64,
+}
+
+@derive(std.Json)
+pub struct Plan {
+    pub package: str,
+    pub tears: str,
+    pub steps: Vec<Step>,
+    /// How many steps the run may take.
+    pub stamina: u64,
+}
+
+@derive(std.Json)
+pub struct StepResult {
+    pub id: str,
+    pub passed: bool,
+    pub attempts: u64,
+}
+
+@derive(std.Json)
+pub struct RunLog {
+    pub package: str,
+    pub steps: Vec<StepResult>,
+    pub sealed: bool,
+    pub status: str,
+}
+
+fn exit_code(s: std.sys.Exit) -> u64 {
+    match s {
+        .Code { code } => code.to_u64(),
+        .Signal { number } => 128 + number.to_u64(),
+        .Unknown => 255,
+    }
+}
+
+fn run(cmd: str, cwd: str) -> Option<(u64, str, str)> needs { std.sys.Process } {
+    let parts = cmd.split(" ")
+    let program = parts[0]
+    let args = Vec.new<str>()
+    for i in 1..parts.len() {
+        args.push(parts[i].clone())
+    }
+    let c = std.sys.Command { args: args, cwd: cwd.clone(), ..std.sys.command(program) }
+    let r: Option<std.sys.Output> = try { Option.Some { value: std.sys.Process.run(c)? } } catch {
+        std.sys.IoError { .. } => Option.None,
+        std.sys.Nonzero { .. } => Option.None,
+    }
+    match r {
+        .Some { value: o } => Option.Some { value: (exit_code(o.status), o.stdout, o.stderr) },
+        .None => Option.None,
+    }
+}
+
+fn emit(s: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let b = std.bytes.of_str(s)
+    let _ = std.sys.Stdio.write_out_or_broken_pipe(b.view_of())?
+}
+
+fn num(n: u64) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_u64(n)
+    b.to_str() ?? "0"
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let args = std.os.args()
+    if args.len() < 2 {
+        emit("usage: sweat run <plan.json>\n")?
+        return 1
+    }
+    let text = std.sys.Fs.read_regular_bounded(args[1], 1_000_000)?.to_str()?
+    let plan = std.json.decode<Plan>(text)?
+
+    let results = Vec.new<StepResult>()
+    let done: u64 = 0
+    let status: str = "sealed"
+    for step in plan.steps {
+        if done >= plan.stamina {
+            status = "spent"
+            break
+        }
+        let passed = false
+        let attempts: u64 = 0
+        while attempts < step.reps {
+            attempts += 1
+            match run(step.verify, plan.package) {
+                .Some { value: (code, _, _) } => {
+                    if code == 0 {
+                        passed = true
+                        break
+                    }
+                }
+                .None => (),
+            }
+        }
+        results.push(StepResult { id: step.id.clone(), passed: passed, attempts: attempts })
+        emit(step.id)?
+        emit(": ")?
+        emit(if passed { "passed" } else { "off-track" })?
+        emit(" after ")?
+        emit(num(attempts))?
+        emit("\n")?
+        done += 1
+        if !passed {
+            status = "off-track"
+            break
+        }
+    }
+
+    let sealed = false
+    if status == "sealed" {
+        let seal_cmd = "${plan.tears} seal ${plan.package}"
+        match run(seal_cmd, "") {
+            .Some { value: (code, _, _) } => sealed = code == 0,
+            .None => (),
+        }
+        if !sealed {
+            status = "not-sealed"
+        }
+    }
+
+    let log = RunLog { package: plan.package.clone(), steps: results, sealed: sealed, status: status.clone() }
+    std.sys.Fs.write_atomic("sweat-run.json", std.bytes.of_str(std.json.encode(log)))?
+    emit("status: ")?
+    emit(status)?
+    emit("\n")?
+    if status == "sealed" { 0 } else { 1 }
+}

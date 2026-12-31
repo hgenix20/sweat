@@ -1,0 +1,7 @@
+/sweat
+/sweat-run.json
+/tears.vial.json
+/tears.evidence.json
+/src/package.lock
+.tears/
+*.tmp
